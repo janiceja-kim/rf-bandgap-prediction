@@ -8,6 +8,7 @@ venv/
 # big cached data, share through Google Drive instead
 data/
 data_small/
+results_small/
 *.pkl
 
 # test-run split files (only commit the full-dataset ones, *_n106113.json)
