@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# big cached data, share through Google Drive instead
+data/
+data_small/
+*.pkl
+
+# test-run split files (only commit the full-dataset ones, *_n106113.json)
+splits/*_n2000.json
+
+# OS / editor
+.DS_Store
+.vscode/
