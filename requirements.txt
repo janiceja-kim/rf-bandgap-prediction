@@ -1,7 +1,6 @@
-matminer
+matminer==0.10.1
 pymatgen
 scikit-learn
 pandas
 numpy
 matplotlib
-optuna

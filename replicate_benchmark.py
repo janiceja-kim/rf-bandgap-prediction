@@ -1,11 +1,12 @@
 """Course Magpie + Random Forest band-gap baseline.
 
-Run from the repository root. Change FULL_RUN to True for the full dataset.
+Run from the repository root. Set RF_BANDGAP_SMALL_RUN=1 for a 2,000-row check.
 This follows the course labs: load data, build features, split, fit, evaluate.
 """
 
 from pathlib import Path
 import json
+import os
 import time
 
 import matplotlib
@@ -25,9 +26,14 @@ from sklearn.model_selection import train_test_split
 from sklearn.pipeline import make_pipeline
 
 
+# Baseline Implementation START
+# This adapts the course's composition-descriptor + Random Forest approach.
+# It does not reproduce Ward et al.'s dataset, model, or cross-validation.
+# The 145 descriptors include 13 features beyond the 132-feature Magpie preset.
+
 # 1. Settings and data cache
 SEED = 42
-FULL_RUN = False                  # False: 2,000-row code check; True: full data
+FULL_RUN = os.environ.get("RF_BANDGAP_SMALL_RUN") != "1"
 ROW_LIMIT = None if FULL_RUN else 2000
 N_JOBS = 1
 TARGET = "gap pbe"
@@ -91,6 +97,7 @@ print("Rows:", len(meta), "| unique formulas:", meta["formula"].nunique())
 print("Zero-gap rows:", int(meta["is_metal"].sum()))
 print("Same-formula rows:", int(meta["is_polymorph"].sum()))
 print("All-missing feature rows:", int(X_magpie.isna().all(axis=1).sum()))
+print("Missing feature values:", int(X_magpie.isna().sum().sum()))
 print(meta[TARGET].describe().round(3))
 
 
@@ -121,6 +128,7 @@ formula_seen = meta.iloc[test_idx]["formula"].isin(
 )
 print("Train:", len(train_idx), "| test:", len(test_idx))
 print("Test rows whose formula appears in training:", int(formula_seen.sum()))
+print("Test rows with unseen formulas:", int((~formula_seen).sum()))
 
 
 # 3. Fit the composition-only Random Forest
@@ -164,13 +172,21 @@ pd.DataFrame({
     "metrics": baseline_metrics,
 }, indent=2))
 
+fig, axes = plt.subplots(1, 2, figsize=(11, 4))
+axes[0].hist(y, bins=40, color="#002A5C", edgecolor="white")
+axes[0].set(xlabel="DFT PBE band gap (eV)", ylabel="Number of entries",
+            title="Band-gap distribution (histogram)")
+
 upper = max(y_test.max(), y_pred.max()) * 1.02
-fig, ax = plt.subplots(figsize=(5, 5))
-ax.hexbin(y_test, y_pred, gridsize=45, bins="log", mincnt=1, cmap="Blues")
-ax.plot([0, upper], [0, upper], "--", color="gray")
-ax.set(xlim=(0, upper), ylim=(0, upper),
-       xlabel="DFT PBE band gap (eV)", ylabel="Predicted band gap (eV)",
-       title=f"Magpie baseline | MAE {baseline_metrics['MAE']:.3f} eV")
+axes[1].hexbin(y_test, y_pred, gridsize=35, bins="log", mincnt=1,
+               cmap="Blues")
+axes[1].plot([0, upper], [0, upper], "k--", linewidth=1)
+axes[1].set(xlim=(0, upper), ylim=(0, upper),
+            xlabel="True band gap (eV)", ylabel="Predicted band gap (eV)",
+            title="Composition baseline parity plot (hexbin)")
 fig.tight_layout()
-fig.savefig(RESULTS_DIR / "baseline_random_parity.png", dpi=200)
+fig.savefig(RESULTS_DIR / "baseline_diagnostics.png", dpi=200)
 plt.close(fig)
+
+# Baseline Implementation END
+# The composition-only model's test predictions and metrics are fixed.

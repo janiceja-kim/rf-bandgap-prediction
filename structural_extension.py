@@ -6,6 +6,7 @@ Forest settings, then tests density, volume per atom, and packing fraction.
 
 from pathlib import Path
 import json
+import os
 
 import matplotlib
 matplotlib.use("Agg")
@@ -14,20 +15,25 @@ import numpy as np
 import pandas as pd
 from matminer.datasets import load_dataset
 from matminer.featurizers.structure import DensityFeatures
+from sklearn.base import clone
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.inspection import permutation_importance
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.model_selection import (
-    GroupShuffleSplit, KFold, cross_val_score, train_test_split,
+    GridSearchCV, GroupShuffleSplit, KFold, train_test_split,
 )
 from sklearn.pipeline import make_pipeline
 
 
+# Our Model Extension START
+# Add density, volume per atom, and packing fraction to the course baseline.
+# Compare feature sets on matched test rows and a formula-grouped split.
+
 # 1. Load the baseline data and saved test predictions
-FULL_RUN = False                  # Match replicate_benchmark.py
-RUN_IMPORTANCE = False            # Optional feature interpretation
-RUN_TUNING = False                # Optional Bayesian optimization
+FULL_RUN = os.environ.get("RF_BANDGAP_SMALL_RUN") != "1"
+RUN_IMPORTANCE = True
+RUN_TUNING = True
 N_JOBS = 1
 TARGET = "gap pbe"
 DATA_DIR = Path("data" if FULL_RUN else "data_small")
@@ -39,7 +45,9 @@ X_magpie = pd.read_pickle(DATA_DIR / "magpie.pkl").reset_index(drop=True)
 baseline_path = RESULTS_DIR / "baseline_random.json"
 prediction_path = RESULTS_DIR / "baseline_random_predictions.csv"
 if not baseline_path.exists() or not prediction_path.exists():
-    raise FileNotFoundError("Run replicate_benchmark.py first with matching FULL_RUN.")
+    raise FileNotFoundError(
+        "Run replicate_benchmark.py first with the same RF_BANDGAP_SMALL_RUN setting."
+    )
 
 baseline_record = json.loads(baseline_path.read_text())
 baseline_predictions = pd.read_csv(prediction_path)
@@ -78,11 +86,11 @@ else:
 
 assert len(X_density) == len(meta) and X_density.shape[1] == 3
 X_combined = pd.concat([
-    X_magpie.add_prefix("magpie__"),
-    X_density.add_prefix("density__"),
+    X_magpie.add_prefix("composition__"),
+    X_density.add_prefix("structure__"),
 ], axis=1)
 print("Structural features:", list(X_density.columns))
-print("All-missing structural rows:", int(X_density.isna().all(axis=1).sum()))
+print("Missing structural values:", int(X_density.isna().sum().sum()))
 
 
 # 3. Use the same random split; add a formula-grouped split
@@ -129,18 +137,19 @@ for split_name, train_idx, test_idx in [
         set(meta.iloc[train_idx]["formula"])
     )
     print(split_name, "| train:", len(train_idx), "| test:", len(test_idx),
-          "| test formulas seen in training:", int(seen.sum()))
+          "| test rows with formulas seen in training:", int(seen.sum()))
 
 
 # 4. Fit models on each split and compare held-out predictions
 feature_sets = {
-    "Magpie baseline": X_magpie,
+    "Composition only": X_magpie,
     "Density only": X_density,
-    "Magpie + density": X_combined,
+    "Composition + density": X_combined,
 }
 overall_rows = []
 same_formula_rows = []
 random_predictions = {}
+group_predictions = {}
 
 for split_name, train_idx, test_idx in [
     ("random", random_train, random_test),
@@ -150,7 +159,7 @@ for split_name, train_idx, test_idx in [
     train_formulas = set(meta.iloc[train_idx]["formula"])
 
     for model_name, X in feature_sets.items():
-        if split_name == "random" and model_name == "Magpie baseline":
+        if split_name == "random" and model_name == "Composition only":
             y_pred = baseline_predictions["y_pred"].to_numpy()
             metrics = baseline_record["metrics"]
         else:
@@ -172,6 +181,8 @@ for split_name, train_idx, test_idx in [
         })
         if split_name == "random":
             random_predictions[model_name] = y_pred
+        else:
+            group_predictions[model_name] = y_pred
 
         # Same-formula MAE, pairwise ranking, and within-formula spread.
         test_table = meta.iloc[test_idx][["formula", "is_polymorph"]].copy()
@@ -207,23 +218,26 @@ for split_name, train_idx, test_idx in [
         same_formula_rows.append({
             "split": split_name,
             "model": model_name,
-            "MAE_same_formula": mean_absolute_error(
+            "n_repeated_test": len(poly),
+            "MAE_repeated": mean_absolute_error(
                 poly["y_true"], poly["y_pred"]
             ) if len(poly) else np.nan,
-            "MAE_single_entry": mean_absolute_error(
+            "MAE_single": mean_absolute_error(
                 single["y_true"], single["y_pred"]
             ) if len(single) else np.nan,
-            "MAE_poly_seen": mean_absolute_error(
+            "n_seen_repeated": len(seen_poly),
+            "MAE_seen_repeated": mean_absolute_error(
                 seen_poly["y_true"], seen_poly["y_pred"]
             ) if len(seen_poly) else np.nan,
-            "MAE_poly_unseen": mean_absolute_error(
+            "n_unseen_repeated": len(unseen_poly),
+            "MAE_unseen_repeated": mean_absolute_error(
                 unseen_poly["y_true"], unseen_poly["y_pred"]
             ) if len(unseen_poly) else np.nan,
-            "rank_acc": float(np.mean(pair_scores)) if pair_scores else np.nan,
-            "n_pairs": len(pair_scores),
-            "n_rank_formulas": rank_formulas,
+            "pair_ranking_accuracy": float(np.mean(pair_scores)) if pair_scores else np.nan,
+            "n_eligible_pairs": len(pair_scores),
+            "n_pair_formulas": rank_formulas,
             "true_spread": float(spread["y_true"].std().mean()),
-            "pred_spread": float(spread["y_pred"].std().mean()),
+            "predicted_spread": float(spread["y_pred"].std().mean()),
             "n_spread_formulas": spread.ngroups,
         })
 
@@ -239,32 +253,125 @@ if not FULL_RUN:
     print("This is a 2,000-row code check, not a reportable result.")
 
 
-# 5. Plot the baseline and structural model on the same random test rows
+# 5. Plot the notebook's model comparisons and error subsets.
 truth = y.iloc[random_test].to_numpy()
 fig, axes = plt.subplots(1, 2, figsize=(10, 4))
 for ax, model_name in zip(
-    axes, ["Magpie baseline", "Magpie + density"],
+    axes, ["Composition only", "Composition + density"],
 ):
     predicted = random_predictions[model_name]
     upper = max(truth.max(), predicted.max()) * 1.02
-    ax.hexbin(truth, predicted, gridsize=45, bins="log",
-              mincnt=1, cmap="Blues")
-    ax.plot([0, upper], [0, upper], "--", color="gray")
+    ax.hexbin(truth, predicted, gridsize=35, bins="log", mincnt=1,
+              cmap="Blues")
+    ax.plot([0, upper], [0, upper], "k--", linewidth=1)
     ax.set(xlim=(0, upper), ylim=(0, upper),
            xlabel="DFT PBE band gap (eV)",
-           ylabel="Predicted band gap (eV)", title=model_name)
+           ylabel="Predicted band gap (eV)",
+           title=f"{model_name} parity plot (hexbin)")
+fig.suptitle("Random split — parity plots on the same test entries")
 fig.tight_layout()
 fig.savefig(RESULTS_DIR / "random_split_parity.png", dpi=200)
 plt.close(fig)
 
+mae_table = overall.pivot(index="split", columns="model", values="MAE")
+mae_table = mae_table.loc[
+    ["grouped", "random"],
+    ["Composition only", "Density only", "Composition + density"],
+]
+ax = mae_table.plot.bar(figsize=(9, 4),
+                        color=["#002A5C", "#999999", "#E8A400"], rot=0)
+ax.set(xlabel="", ylabel="Mean absolute error (eV)",
+       title="Feature-set comparison on held-out test entries (grouped bar chart)")
+ax.legend(title="Features")
+fig = ax.get_figure()
+fig.tight_layout()
+fig.savefig(RESULTS_DIR / "overall_mae_bar.png", dpi=200)
+plt.close(fig)
+print("MAE improvement from adding structural features:")
+print((mae_table["Composition only"] -
+       mae_table["Composition + density"]).round(4))
 
-# 6. Optional: permutation importance on a validation slice of training data
+fig, axes = plt.subplots(1, 2, figsize=(11, 4), sharey=True)
+for ax, model_name, color in zip(
+    axes, ["Composition only", "Composition + density"],
+    ["#002A5C", "#E8A400"],
+):
+    absolute_error = np.abs(truth - random_predictions[model_name])
+    ax.scatter(truth, absolute_error, s=18, alpha=0.45, color=color)
+    ax.set(xlabel="True DFT PBE band gap (eV)",
+           title=f"{model_name} absolute-error scatter plot")
+    ax.grid(alpha=0.2)
+axes[0].set_ylabel("Absolute prediction error (eV)")
+fig.suptitle("Random split — absolute error versus true band gap")
+fig.tight_layout()
+fig.savefig(RESULTS_DIR / "random_absolute_error.png", dpi=200)
+plt.close(fig)
+
+subset_rows = []
+for model_name in ["Composition only", "Composition + density"]:
+    predicted = random_predictions[model_name]
+    for subset_name, mask in [
+        ("Zero gap", truth == 0),
+        ("Nonzero gap", truth != 0),
+    ]:
+        subset_rows.append({
+            "model": model_name, "subset": subset_name,
+            "n_test": int(mask.sum()),
+            "MAE": float(mean_absolute_error(truth[mask], predicted[mask])),
+        })
+gap_subsets = pd.DataFrame(subset_rows)
+gap_subsets.to_csv(RESULTS_DIR / "random_gap_subsets.csv", index=False)
+ax = gap_subsets.pivot(index="subset", columns="model", values="MAE")[
+    ["Composition only", "Composition + density"]
+].plot.bar(figsize=(7, 4), color=["#002A5C", "#E8A400"], rot=0)
+ax.set(xlabel="", ylabel="Mean absolute error (eV)",
+       title="MAE by gap category (grouped bar chart)")
+ax.legend(title="Model")
+fig = ax.get_figure()
+fig.tight_layout()
+fig.savefig(RESULTS_DIR / "random_gap_category_mae.png", dpi=200)
+plt.close(fig)
+
+repeated_mask = meta.iloc[random_test]["is_polymorph"].to_numpy()
+subset_rows = []
+for model_name in ["Composition only", "Composition + density"]:
+    predicted = random_predictions[model_name]
+    for subset_name, mask in [
+        ("Repeated formula", repeated_mask),
+        ("Single-entry formula", ~repeated_mask),
+    ]:
+        subset_rows.append({
+            "model": model_name, "subset": subset_name,
+            "n_test": int(mask.sum()),
+            "MAE": float(mean_absolute_error(truth[mask], predicted[mask])),
+        })
+formula_subsets = pd.DataFrame(subset_rows)
+formula_subsets.to_csv(RESULTS_DIR / "random_formula_subsets.csv", index=False)
+ax = formula_subsets.pivot(index="subset", columns="model", values="MAE")[
+    ["Composition only", "Composition + density"]
+].plot.bar(figsize=(8, 4), color=["#002A5C", "#E8A400"], rot=0)
+ax.set(xlabel="", ylabel="Mean absolute error (eV)",
+       title="MAE by formula frequency (grouped bar chart)")
+ax.legend(title="Model", loc="upper left")
+fig = ax.get_figure()
+fig.tight_layout()
+fig.savefig(RESULTS_DIR / "random_formula_frequency_mae.png", dpi=200)
+plt.close(fig)
+
+
+# 6. Permutation importance on a validation slice of training data.
 if RUN_IMPORTANCE:
     fit_idx, val_idx = train_test_split(
         random_train, test_size=0.2, random_state=SEED,
+        stratify=meta.iloc[random_train]["is_metal"],
     )
     rng = np.random.default_rng(SEED)
-    val_idx = rng.choice(val_idx, size=min(5000, len(val_idx)), replace=False)
+    fit_idx = np.sort(rng.choice(
+        fit_idx, size=min(20000, len(fit_idx)), replace=False,
+    ))
+    val_idx = np.sort(rng.choice(
+        val_idx, size=min(1000, len(val_idx)), replace=False,
+    ))
     model = make_pipeline(
         SimpleImputer(strategy="median"),
         RandomForestRegressor(**RF_PARAMS),
@@ -277,97 +384,110 @@ if RUN_IMPORTANCE:
     )
     importance_table = pd.DataFrame({
         "feature": X_combined.columns,
-        "MAE_increase_when_shuffled": importance.importances_mean,
-        "std": importance.importances_std,
-    }).sort_values("MAE_increase_when_shuffled", ascending=False)
+        "MAE_increase_eV": importance.importances_mean,
+        "std_eV": importance.importances_std,
+    }).sort_values("MAE_increase_eV", ascending=False).reset_index(drop=True)
+    importance_table["rank"] = np.arange(1, len(importance_table) + 1)
     importance_table.to_csv(
         RESULTS_DIR / "feature_importance.csv", index=False,
     )
-    print(importance_table[
-        importance_table["feature"].str.startswith("density__")
-    ].to_string(index=False))
+    structural_importance = importance_table[
+        importance_table["feature"].str.startswith("structure__")
+    ]
+    print("Structural-feature ranks among all 148 features:")
+    print(structural_importance.round(4).to_string(index=False))
+
+    plot_table = pd.concat([
+        importance_table.head(12), structural_importance,
+    ]).drop_duplicates("feature").sort_values("MAE_increase_eV")
+    fig, ax = plt.subplots(figsize=(10, 5))
+    ax.barh(
+        plot_table["feature"], plot_table["MAE_increase_eV"],
+        xerr=plot_table["std_eV"],
+        color=[
+            "#E8A400" if name.startswith("structure__") else "#002A5C"
+            for name in plot_table["feature"]
+        ],
+    )
+    ax.axvline(0, color="black", linewidth=0.8)
+    ax.set(xlabel="Increase in validation MAE when shuffled (eV)",
+           title="Feature importance (permutation-importance bar chart)")
+    fig.tight_layout()
+    fig.savefig(RESULTS_DIR / "feature_importance.png", dpi=200)
+    plt.close(fig)
 
 
-# 7. Optional: tune both compared models using training-only cross-validation
+# 7. Five-fold GridSearchCV on a training subset, as in the Colab notebook.
 if RUN_TUNING:
-    import optuna
-
+    param_grid = {
+        "randomforestregressor__n_estimators": [100, 200],
+        "randomforestregressor__max_depth": [None, 30],
+        "randomforestregressor__min_samples_leaf": [1, 3],
+    }
+    rng = np.random.default_rng(SEED)
+    tune_idx = np.sort(rng.choice(
+        random_train, size=min(20000, len(random_train)), replace=False,
+    ))
+    cv = KFold(n_splits=5, shuffle=True, random_state=SEED)
     tuned_rows = []
+    tuned_predictions = pd.DataFrame({
+        "row": random_test,
+        "formula": meta.iloc[random_test]["formula"].to_numpy(),
+        "y_true": y.iloc[random_test].to_numpy(),
+    })
+    tuning_details = {}
+
     for model_name, X in [
-        ("Magpie baseline", X_magpie),
-        ("Magpie + density", X_combined),
+        ("Composition only", X_magpie),
+        ("Composition + density", X_combined),
     ]:
-        rng = np.random.default_rng(SEED)
-        subset = rng.choice(
-            random_train, size=min(20000, len(random_train)), replace=False,
-        )
-        X_sub = X.iloc[subset]
-        y_sub = y.iloc[subset]
-        cv = KFold(n_splits=5, shuffle=True, random_state=SEED)
-
-        def objective(trial):
-            params = {
-                "n_estimators": trial.suggest_int(
-                    "n_estimators", 100, 500, step=50,
-                ),
-                "max_depth": trial.suggest_categorical(
-                    "max_depth", [None, 20, 40, 60],
-                ),
-                "min_samples_leaf": trial.suggest_int(
-                    "min_samples_leaf", 1, 10,
-                ),
-                "max_features": trial.suggest_float(
-                    "max_features", 0.1, 1.0,
-                ),
-            }
-            forest = RandomForestRegressor(
-                **params, random_state=SEED, n_jobs=-1,
-            )
-            pipeline = make_pipeline(SimpleImputer(strategy="median"), forest)
-            scores = cross_val_score(
-                pipeline, X_sub, y_sub, cv=cv,
-                scoring="neg_mean_absolute_error", n_jobs=1,
-            )
-            return -scores.mean()
-
-        study = optuna.create_study(
-            direction="minimize",
-            sampler=optuna.samplers.TPESampler(seed=SEED),
-        )
-        study.enqueue_trial({
-            "n_estimators": 100, "max_depth": None,
-            "min_samples_leaf": 1, "max_features": 0.33,
-        })
-        study.optimize(objective, n_trials=30)
-
-        tuned_params = {**RF_PARAMS, **study.best_params}
-        tuned_model = make_pipeline(
+        pipeline = make_pipeline(
             SimpleImputer(strategy="median"),
-            RandomForestRegressor(**tuned_params),
+            RandomForestRegressor(
+                max_features=RF_PARAMS["max_features"],
+                random_state=SEED, n_jobs=1,
+            ),
         )
+        search = GridSearchCV(
+            estimator=pipeline, param_grid=param_grid,
+            scoring="neg_mean_absolute_error", cv=cv,
+            n_jobs=2, refit=True,
+        )
+        search.fit(X.iloc[tune_idx], y.iloc[tune_idx])
+
+        tuned_model = clone(search.best_estimator_)
+        tuned_model.set_params(randomforestregressor__n_jobs=-1)
         tuned_model.fit(X.iloc[random_train], y.iloc[random_train])
         tuned_pred = tuned_model.predict(X.iloc[random_test])
+        tuned_predictions[model_name] = tuned_pred
         tuned_rows.append({
             "model": model_name,
-            "MAE": mean_absolute_error(y.iloc[random_test], tuned_pred),
-            "RMSE": mean_squared_error(
+            "n_cv_rows": len(tune_idx),
+            "best_CV_MAE": -search.best_score_,
+            "test_MAE": mean_absolute_error(y.iloc[random_test], tuned_pred),
+            "test_RMSE": mean_squared_error(
                 y.iloc[random_test], tuned_pred,
             ) ** 0.5,
-            "R2": r2_score(y.iloc[random_test], tuned_pred),
-            "default_cv_mae": study.trials[0].value,
-            "best_cv_mae": study.best_value,
+            "test_R2": r2_score(y.iloc[random_test], tuned_pred),
+            "best_parameters": str(search.best_params_),
         })
-        label = "magpie" if model_name == "Magpie baseline" else "magpie_density"
-        (RESULTS_DIR / f"tuning_{label}.json").write_text(json.dumps({
-            "best_params": study.best_params,
-            "default_cv_mae": study.trials[0].value,
-            "best_cv_mae": study.best_value,
-            "n_tuning_rows": len(subset),
-            "folds": 5,
-            "trials": 30,
-        }, indent=2))
+        tuning_details[model_name] = {
+            "best_parameters": search.best_params_,
+            "best_CV_MAE": -search.best_score_,
+            "n_cv_rows": len(tune_idx), "folds": 5,
+            "n_candidates": len(search.cv_results_["params"]),
+        }
+        print(model_name, "best parameters:", search.best_params_)
 
     tuned = pd.DataFrame(tuned_rows)
-    tuned.to_csv(RESULTS_DIR / "tuned_overall.csv", index=False)
+    tuned.to_csv(RESULTS_DIR / "tuned_random.csv", index=False)
+    tuned_predictions.to_csv(
+        RESULTS_DIR / "tuned_random_predictions.csv", index=False,
+    )
+    (RESULTS_DIR / "tuning_details.json").write_text(
+        json.dumps(tuning_details, indent=2),
+    )
     print("\nTuned random-split results:")
-    print(tuned.round(3).to_string(index=False))
+    print(tuned.round(4).to_string(index=False))
+
+# Our Model Extension END

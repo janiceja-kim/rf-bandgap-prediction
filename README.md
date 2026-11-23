@@ -22,7 +22,7 @@ datasets, models, and evaluation protocols:
 |---|---|---|---|
 | Ward et al., Table 1 | 228,676 lowest-energy OQMD compounds, one per composition; 10-fold cross-validation | Magpie attributes + Weka random-subspace ensemble of reduced-error pruning trees | 0.0645 eV for that ensemble |
 | Course project brief | `matbench_mp_gap`, 106,113 Materials Project entries; split details not specified in the brief | Magpie + Random Forest | ≈0.45 eV reference |
-| This project | `matbench_mp_gap`; fixed random and formula-grouped holdouts described below | 145 composition descriptors + scikit-learn Random Forest, then structural-feature extensions | To be measured |
+| This project | `matbench_mp_gap`; fixed random and formula-grouped holdouts described below | 145 composition descriptors + scikit-learn Random Forest, then three structural features | Full Colab run: random 0.265 → 0.262 eV; grouped 0.313 → 0.314 eV (composition only → combined) |
 
 The paper's 0.0645 eV and the course's ≈0.45 eV refer to different experiments and must
 not be presented as directly comparable scores. We will report our measured baseline and
@@ -43,10 +43,10 @@ flowchart TD
     F --> G[Run Magpie, density-only, and Magpie + density on both splits]
     G --> H[Compare feature sets within each split]
     H --> I[Evaluate same-formula subsets, seen/unseen formulas, pair ranking, and spread]
-    H --> J[Optional: rank density features using training-set validation data]
+    H --> J[Rank density features using training-set validation data]
     I --> K[Summarize results, plots, limitations, and revised attribution in report]
     J --> K
-    H --> L[Optional: tune each compared model with training-only cross-validation]
+    H --> L[Tune each compared model with training-only GridSearchCV]
     L --> M[Evaluate chosen tuned models once on held-out test sets]
     M --> K
     H --> N[Optional: add local bonding descriptors and repeat the same-split comparison]
@@ -102,7 +102,7 @@ optional and must be labelled as a separate structural experiment if used.
 | | Dante | Janice |
 |---|---|---|
 | Shared | Repo setup, featurization, baseline replication, report | same |
-| Owns | Density features; composition-only, density-only, and combined models; feature importance | Split design and overlap checks; same-formula evaluation; Bayesian optimization (reach goal) |
+| Owns | Density features; composition-only, density-only, and combined models; feature importance | Split design and overlap checks; same-formula evaluation; five-fold grid search |
 | Optional | Symmetry or local bonding features as separate structural experiments | Additional split diagnostics |
 
 ---
@@ -148,6 +148,8 @@ Big files in `data/` are git-ignored on purpose. Share them through a shared Goo
 The two experiment files follow the labs' modeling sequence: load and inspect data,
 build features, create a fixed split, fit a model, and evaluate held-out predictions.
 The code runs from top to bottom with direct pandas, matminer, and scikit-learn calls.
+[`notebooks/rf_bandgap_prediction.ipynb`](notebooks/rf_bandgap_prediction.ipynb)
+contains the executed full-dataset Colab run that these scripts implement.
 Run the files in this order from the repository root:
 
 ```bash
@@ -155,42 +157,47 @@ python replicate_benchmark.py
 python structural_extension.py
 ```
 
-With `FULL_RUN = False` in each file, both use 2,000 rows and write to
-`results_small/`. The first file caches 145 composition descriptors,
-saves the random split, and records the Magpie + Random Forest course baseline. The
-second requires that saved baseline, adds density, volume per atom, and packing fraction,
-and compares models on the same random and formula-grouped splits. It saves
-`extension_overall.csv`, `extension_same_formula.csv`, and a parity plot.
+By default both scripts use all 106,113 entries and write to `results/`.
+The first script caches 145 composition descriptors, saves the random split, and
+records the composition-only baseline. The second adds density, volume per atom,
+and packing fraction, and compares all three feature sets on the same random and
+formula-grouped splits. It saves overall and same-formula tables, subgroup tables,
+and labelled plots. Feature caches go to `data/`; commit full-dataset split files
+in `splits/` after reviewing them.
 
-After the smoke test succeeds, set `FULL_RUN = True` in **both** files and
-run **both** files again. Full results go to `results/`; full feature caches go to
-`data/`. Commit the full-dataset split files in `splits/`. The 2,000-row results are
-only a code check, even if their MAE happens to be near the course reference.
+For a 2,000-row code check, run both scripts with the same environment setting:
 
-## Part C: Optional analyses
+```bash
+RF_BANDGAP_SMALL_RUN=1 python replicate_benchmark.py
+RF_BANDGAP_SMALL_RUN=1 python structural_extension.py
+```
 
-The two files above contain the whole current implementation. Optional analyses are
-controlled by switches near the top of `structural_extension.py`.
+This writes to `results_small/` and `data_small/`. Those trial results are not
+reportable, even if their MAE happens to be near the course reference.
+
+## Part C: Feature interpretation and tuning
+
+The structural script runs both analyses by default. Set `RUN_IMPORTANCE` or
+`RUN_TUNING` to `False` near its top when checking the default models alone.
 
 ### Feature importance
 
-Set `RUN_IMPORTANCE = True`, then run `python structural_extension.py` again.
+Permutation importance fits a default combined model on at most 20,000 random-split
+training rows and measures the increase in validation MAE when each feature is shuffled
+on at most 1,000 other training rows. It saves `feature_importance.csv` and
+`feature_importance.png`, ranking all 148 features and highlighting the three
+structural descriptors. Correlated features can share importance, so interpret the
+ranks alongside the held-out model comparison.
 
-Permutation importance uses a validation slice of training data. Report where density,
-volume per atom, and packing fraction rank. Correlated features can share importance,
-so interpret the ranks alongside the held-out model comparison. Results are saved to
-`feature_importance.csv`. Top-k selection is outside the current implementation;
-if added later, select k on training/validation data before evaluating on the test set.
+### Five-fold grid search
 
-### Bayesian optimization (reach goal)
-
-Set `RUN_TUNING = True`, then run `python structural_extension.py` again.
-
-This uses five-fold cross-validation on a 20,000-row subset of training data. Tune
-both feature sets under the same trial budget. Choose settings using training data,
-then evaluate each tuned model once on the held-out random-split test set. The code
-saves `tuning_*.json` and `tuned_overall.csv`. Keep the default-model comparison as
-the primary result.
+`GridSearchCV` tests the same eight forest settings for composition-only and combined
+models on at most 20,000 random-split training rows. Each selected forest is then
+refitted on all random-split training rows and evaluated on the held-out test rows.
+The code saves `tuned_random.csv`, `tuned_random_predictions.csv`, and
+`tuning_details.json`. This replaces the proposal's Bayesian optimization reach
+goal; it is grid search, and it does not tune grouped-split models. Keep the
+default-model comparison as the primary result.
 
 ### Symmetry or local bonding (optional structural experiments)
 
@@ -206,12 +213,12 @@ differences they miss. Keep optional results separate from the three-feature ext
 
 ## Runtime
 - Featurizing 106k entries can take a long time on a laptop, especially structural features.
-  Run it once and share the files. Use `--n-jobs` to control CPU use.
-- A 100-tree forest on ~85k rows needs a few GB of RAM. Use `FULL_RUN = False` for
-  quick checks, never for reported numbers.
-- Tuning is the most expensive step. Lower `--trials` or `--sample` if needed.
-- If a step is too slow locally, run just that step in Google Colab: clone the repo there,
-  put the shared `data/` folder in Drive, and pass `--data-dir /content/drive/MyDrive/<folder>`.
+  Run it once and share the cached files. The `N_JOBS` setting near the top of each
+  script controls featurization parallelism.
+- A 100-tree forest on ~85k rows needs substantial RAM. Use the small-run environment
+  setting for quick checks, never for reported numbers.
+- Grid search is the most expensive step: eight settings × five folds × two models.
+  Use the executed Colab notebook as the reference if a local full run is impractical.
 
 ---
 
@@ -231,8 +238,8 @@ differences they miss. Keep optional results separate from the three-feature ext
    the random split, ranking accuracy and eligible pair count, true/predicted spread
    and formula count. Explain the proxy definition and compare models on the same
    test entries (feedback 2).
-6. Feature importance for the three density features if `RUN_IMPORTANCE` was used;
-   tuned or additional structural results only if completed with the stated validation rules.
+6. Training-validation permutation importance for the three density features;
+   show grid-search results separately from the default-model comparison.
 7. Revised attribution table matching the roles above, with no symmetry descriptors
    attributed to Magpie (feedback 3).
 
@@ -241,3 +248,4 @@ differences they miss. Keep optional results separate from the three-feature ext
 |---|---|
 | `replicate_benchmark.py` | Primary course baseline: data, 145 features, random split, Random Forest, metrics |
 | `structural_extension.py` | Primary extension: three density features, same-split comparisons, same-formula analysis, plot |
+| `notebooks/rf_bandgap_prediction.ipynb` | Executed full-dataset Colab experiment and its plots |
