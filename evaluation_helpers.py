@@ -5,6 +5,7 @@ Run the experiment scripts from the repository root; they import this file.
 """
 
 import numpy as np
+import pandas as pd
 from sklearn.metrics import mean_absolute_error
 
 
@@ -89,6 +90,46 @@ def same_formula_metrics(test_table):
         "true_spread": float(spread["y_true"].std().mean()),
         "predicted_spread": float(spread["y_pred"].std().mean()),
         "n_spread_formulas": spread.ngroups,
+    }
+
+
+# 3. Headroom: share of same-formula differences a model resolves
+def within_formula_headroom(formula, y_true, pred_base, pred_new):
+    """Return the oracle headroom and the share a new model achieves.
+
+    Uses test rows whose formula has 2+ test entries, as in
+    extension_diagnostics.py section 3. pred_base is the reference model
+    (composition only); pred_new is the model being evaluated.
+    """
+    table = pd.DataFrame({
+        "formula": np.asarray(formula), "y_true": np.asarray(y_true),
+        "base": np.asarray(pred_base), "new": np.asarray(pred_new),
+    })
+    table = table[table.groupby("formula")["formula"].transform("size") > 1]
+    if not len(table):
+        return {"n_headroom_rows": 0, "max_within_gain": np.nan,
+                "within_gain": np.nan, "fraction_achieved": np.nan}
+    group = table.groupby("formula")
+    # Assumption: the oracle adds the true deviation from the formula's mean
+    # test gap to the reference prediction; the new model's within-formula
+    # part adds its own deviation from its formula mean. Both keep the
+    # reference model's formula-level prediction.
+    true_dev = table["y_true"] - group["y_true"].transform("mean")
+    new_dev = table["new"] - group["new"].transform("mean")
+    oracle = np.clip(table["base"] + true_dev, 0, None)  # gaps are >= 0
+    within = np.clip(table["base"] + new_dev, 0, None)
+
+    mae_base = mean_absolute_error(table["y_true"], table["base"])
+    mae_oracle = mean_absolute_error(table["y_true"], oracle)
+    mae_within = mean_absolute_error(table["y_true"], within)
+    max_gain = mae_base - mae_oracle
+    return {
+        "n_headroom_rows": len(table),
+        "max_within_gain": max_gain,
+        "within_gain": mae_base - mae_within,
+        "fraction_achieved": (
+            (mae_base - mae_within) / max_gain if max_gain > 0 else np.nan
+        ),
     }
 
 # Shared Evaluation Helpers END
