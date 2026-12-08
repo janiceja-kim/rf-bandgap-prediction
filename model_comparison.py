@@ -234,7 +234,7 @@ for model_name in models:
         )
         gain_rows.append({
             "model": model_name,
-            "added": new_set.replace(base_set + " + ", ""),
+            "added": new_set.split(" + ")[-1],
             **{f"fold{k}_gain": gain for k, gain in enumerate(fold_gains)},
             "positive_folds": int((fold_gains > 0).sum()),
             **{f"pooled_{key}": value for key, value in pooled.items()},
@@ -272,7 +272,7 @@ ax.axhline(MIN_GAIN_EV, color=RED, linestyle="--", linewidth=1,
            label=f"Success threshold ({MIN_GAIN_EV} eV)")
 ax.set_xticks(positions, list(models))
 ax.set_ylabel("Pooled MAE gain on grouped folds (eV)")
-ax.set_title("Does the structure-feature gain depend on the model?")
+ax.set_title("Gain from the added features, per model")
 ax.legend(fontsize=9)
 fig.tight_layout()
 fig.savefig(RESULTS_DIR / "model_comparison_gains.png", dpi=200)
