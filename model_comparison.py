@@ -1,10 +1,10 @@
 """Model comparison for PBE band-gap prediction.
 
-Run replicate_benchmark.py, structural_extension.py, and grouped_folds.py
-first, from the repository root, with the same RF_BANDGAP_SMALL_RUN setting.
-This script fits a Random Forest, XGBoost, a neural network, and a linear
-control on the same feature sets and five formula-grouped folds, to test
-whether the small gain from density features depends on the model.
+Run replicate_benchmark.py, structural_extension.py, grouped_folds.py, and
+geometry_feature_extension.py first, from the repository root, with the same
+RF_BANDGAP_SMALL_RUN setting. This script fits a Random Forest, XGBoost, and
+Ridge regression on the same feature sets and five formula-grouped folds, to
+test whether the gain from structure features depends on the model.
 """
 
 from pathlib import Path
@@ -21,7 +21,6 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import Ridge
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-from sklearn.neural_network import MLPRegressor
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBRegressor
@@ -30,24 +29,21 @@ from evaluation_helpers import paired_bootstrap, same_formula_metrics
 
 
 # Model Comparison START
-# The density features changed MAE by about 0.001-0.003 eV with a Random
-# Forest. Refit four model types on the same rows to see whether any model
-# extracts more from structure, or whether the result holds across models.
+# Refit three model types on the same rows to see whether any model gets
+# more out of the structure features, or whether the result holds for all.
 
 # 1. Settings and cached data
 FULL_RUN = os.environ.get("RF_BANDGAP_SMALL_RUN") != "1"
 N_FOLDS = 5
 TARGET = "gap pbe"
-MIN_GAIN_EV = 0.01      # Success rule: minimum meaningful MAE gain.
-MIN_POSITIVE_FOLDS = 4  # Success rule: gain > 0 in at least 4 of 5 folds.
-# Assumption: the local features from local_structure_extension.py are
-# added as a third feature set only if their cache exists.
-INCLUDE_LOCAL = True
+MIN_GAIN_EV = 0.01       # Success rule: minimum meaningful MAE gain.
+MIN_POSITIVE_FOLDS = 4   # Success rule: gain > 0 in at least 4 of 5 folds.
 DATA_DIR = Path("data" if FULL_RUN else "data_small")
 RESULTS_DIR = Path("results" if FULL_RUN else "results_small")
 SPLITS_DIR = Path("splits")
-# Test predictions are saved per fit, so an interrupted run resumes.
-PRED_DIR = RESULTS_DIR / "model_comparison_predictions"
+# Test predictions are saved per fit and shared with
+# geometry_feature_extension.py, so its Random Forest fits are reused.
+PRED_DIR = DATA_DIR / "model_comparison_predictions"
 PRED_DIR.mkdir(parents=True, exist_ok=True)
 
 # UofT colour palette (same as the labs)
@@ -68,6 +64,8 @@ RF_PARAMS = baseline_record["params"]
 y = meta[TARGET].to_numpy()
 assert len(X_magpie) == len(X_density) == len(meta)
 
+
+# 2. Build the feature sets
 feature_sets = {
     "Composition only": X_magpie.add_prefix("composition__"),
     "Composition + density": pd.concat([
@@ -75,18 +73,25 @@ feature_sets = {
         X_density.add_prefix("structure__"),
     ], axis=1),
 }
-local_path = DATA_DIR / "local.pkl"
-if INCLUDE_LOCAL and local_path.exists():
-    X_local = pd.read_pickle(local_path).reset_index(drop=True)
-    assert len(X_local) == len(meta)
-    feature_sets["Composition + density + local"] = pd.concat([
-        feature_sets["Composition + density"],
-        X_local.add_prefix("local__"),
+# Assumption: the geometry features from geometry_feature_extension.py are
+# added as a third feature set only if both of their caches exist.
+geometry_paths = [DATA_DIR / "local.pkl", DATA_DIR / "symmetry.pkl"]
+if all(path.exists() for path in geometry_paths):
+    X_geometry = pd.concat([
+        pd.read_pickle(path).reset_index(drop=True) for path in geometry_paths
     ], axis=1)
+    assert len(X_geometry) == len(meta) and X_geometry.shape[1] == 17
+    feature_sets["Composition + density + geometry"] = pd.concat([
+        feature_sets["Composition + density"],
+        X_geometry.add_prefix("geometry__"),
+    ], axis=1)
+else:
+    print("Geometry caches not found: run geometry_feature_extension.py "
+          "first to include them.")
 print("Feature sets:", {name: X.shape[1] for name, X in feature_sets.items()})
 
 
-# 2. Define the four models
+# 3. Define the three models
 # Every model gets the same median imputer, fitted on training rows only.
 # Assumption: hyperparameters are fixed, common settings and are not tuned.
 # Tuning would need GroupKFold inside the training rows; untuned models
@@ -106,21 +111,10 @@ models = {
             random_state=SEED, n_jobs=-1,
         ),
     ),
-    # Fully connected network on the same tabular features.
-    # Assumption: early stopping holds out 10% of training rows at random,
-    # not by formula. This only affects when training stops; the test
-    # folds stay formula-grouped.
-    "Neural network": lambda: make_pipeline(
-        SimpleImputer(strategy="median"),
-        StandardScaler(),
-        MLPRegressor(
-            hidden_layer_sizes=(256, 128), alpha=1e-4,
-            learning_rate_init=1e-3, early_stopping=True,
-            validation_fraction=0.1, max_iter=200, random_state=SEED,
-        ),
-    ),
-    # Linear control. Ridge, not plain least squares: the 145 composition
-    # features are strongly correlated, which makes least squares unstable.
+    # Linear control with an L2 penalty. Ridge, not plain least squares:
+    # the composition features are strongly correlated.
+    # Assumption: integer codes (space group, crystal system) enter Ridge
+    # as plain numbers; only the tree models can split on them properly.
     "Ridge (linear)": lambda: make_pipeline(
         SimpleImputer(strategy="median"),
         StandardScaler(),
@@ -129,13 +123,12 @@ models = {
 }
 
 
-# 3. Load the five grouped folds
+# 4. Load the five grouped folds
 folds = []
 for fold in range(N_FOLDS):
     fold_split = json.loads(
         (SPLITS_DIR / f"grouped_fold{fold}_n{len(meta)}.json").read_text()
     )
-    assert fold_split["name"] == f"grouped_fold{fold}"
     train_idx = np.asarray(fold_split["train"])
     test_idx = np.asarray(fold_split["test"])
     assert not set(meta.iloc[train_idx]["formula"]) & set(
@@ -146,7 +139,16 @@ for fold in range(N_FOLDS):
           f"test: {len(test_idx)}")
 
 
-# 4. Fit every model on every feature set and fold
+# 5. Fit every model on every feature set and fold
+def prediction_path(split_name, model_name, set_name):
+    """File name shared with geometry_feature_extension.py for one fit."""
+    return PRED_DIR / (
+        f"{split_name}__{model_name}__{set_name}.npy"
+        .replace(" ", "_").replace("+", "plus")
+        .replace("(", "").replace(")", "")
+    )
+
+
 results = {}
 started = time.time()
 for split_name, train_idx, test_idx in folds:
@@ -157,11 +159,7 @@ for split_name, train_idx, test_idx in folds:
 
     for model_name, make_model in models.items():
         for set_name, X in feature_sets.items():
-            pred_path = PRED_DIR / (
-                f"{split_name}__{model_name}__{set_name}.npy"
-                .replace(" ", "_").replace("+", "plus")
-                .replace("(", "").replace(")", "")
-            )
+            pred_path = prediction_path(split_name, model_name, set_name)
             if pred_path.exists():
                 y_raw = np.load(pred_path)
             else:
@@ -210,13 +208,11 @@ if mean_mae.idxmax() != "Ridge (linear)":
     print("Warning: Ridge is not the worst model; check the pipelines.")
 
 
-# 5. Gain from each added feature group, per model
-# The density gain is the main question; the local gain is added when the
-# local features are available.
+# 6. Gain from each added feature group, per model
 comparisons = [("Composition only", "Composition + density")]
-if "Composition + density + local" in feature_sets:
+if "Composition + density + geometry" in feature_sets:
     comparisons.append(
-        ("Composition + density", "Composition + density + local")
+        ("Composition + density", "Composition + density + geometry")
     )
 
 fold_names = [name for name, _, _ in folds]
@@ -258,7 +254,7 @@ if not FULL_RUN:
     print("This is a 2,000-row code check, not a reportable result.")
 
 
-# 6. Plot the gain per model with 95% intervals
+# 7. Plot the gain per model with 95% intervals
 fig, ax = plt.subplots(figsize=(9, 4))
 positions = np.arange(len(models))
 added_groups = list(gains["added"].unique())
@@ -283,9 +279,7 @@ fig.savefig(RESULTS_DIR / "model_comparison_gains.png", dpi=200)
 plt.close(fig)
 
 
-# 7. MAE dashboard: all rows and nonzero-gap rows
-# Points are the mean over the five grouped folds; error bars are the
-# standard deviation across folds.
+# 8. Plot MAE on all rows and on nonzero-gap rows
 fig, axes = plt.subplots(1, 2, figsize=(12, 4))
 set_colors = [GRAY, BLUE, GREEN]
 for ax, column, label in [
@@ -309,13 +303,14 @@ fig.savefig(RESULTS_DIR / "model_comparison_mae.png", dpi=200)
 plt.close(fig)
 
 
-# 8. Parity-plot dashboard on the first grouped fold (as in Lab07)
+# 9. Parity-plot dashboard on the first grouped fold (as in Lab07)
 split_name, _, test_idx = folds[0]
+best_set = list(feature_sets)[-1]
 fig, axes = plt.subplots(1, len(models), figsize=(4 * len(models), 4))
-model_colors = [GOLD, BLUE, GREEN, GRAY]
+model_colors = [GOLD, BLUE, GRAY]
 lim = (0, max(y.max(), 1.0))
 for ax, model_name, color in zip(axes, models, model_colors):
-    res = results[(split_name, model_name, "Composition + density")]
+    res = results[(split_name, model_name, best_set)]
     ax.scatter(y[test_idx], res["y_pred"], color=color, s=4, alpha=0.3,
                linewidths=0)
     ax.plot(lim, lim, "k--", linewidth=1)
@@ -325,7 +320,7 @@ for ax, model_name, color in zip(axes, models, model_colors):
     ax.set_ylabel("Predicted band gap (eV)")
     ax.set_title(f"{model_name}\nMAE = {res['mae']:.3f} eV | "
                  f"R² = {res['r2']:.3f}", fontsize=10)
-fig.suptitle(f"Composition + density, {split_name}")
+fig.suptitle(f"{best_set}, {split_name}")
 fig.tight_layout()
 fig.savefig(RESULTS_DIR / "model_comparison_parity.png", dpi=200)
 plt.close(fig)
