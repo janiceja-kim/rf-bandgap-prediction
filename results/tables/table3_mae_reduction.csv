@@ -1,0 +1,9 @@
+change,MAE reduction (eV),95% CI low (eV),95% CI high (eV),folds improved (of 5),passes_success_rule
+Density features (Random Forest),-0.0008,-0.0015,-0.0002,3,False
+Chemistry features (Random Forest),0.0315,0.0305,0.0326,5,True
+Chemistry features (XGBoost),0.0217,0.0206,0.0228,5,True
+Two-stage instead of one model,0.0162,0.0151,0.0172,5,True
+Keep only the top-k features,0.0035,0.0026,0.0044,5,False
+Tuned XGBoost settings (threshold 0.5),0.0172,0.0163,0.0181,5,True
+Tuned threshold,0.0051,0.0042,0.0059,5,False
+Final model vs. original RF baseline,0.0675,0.0658,0.0692,5,True

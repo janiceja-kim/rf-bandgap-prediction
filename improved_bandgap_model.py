@@ -793,4 +793,42 @@ fig.tight_layout()
 fig.savefig(RESULTS_DIR / "improved_model_parity.png", dpi=200)
 plt.close(fig)
 
+
+# 21. Report tables: every number in the report's Tables 2-4 comes from here
+TABLE_DIR = RESULTS_DIR / "tables"
+TABLE_DIR.mkdir(parents=True, exist_ok=True)
+columns = {"mae": "MAE (eV)", "rmse": "RMSE (eV)", "r2": "R²",
+           "mae_zero_gap": "MAE zero-gap (eV)",
+           "mae_nonzero_gap": "MAE nonzero-gap (eV)"}
+
+# Table 2: every model on the five grouped folds (mean over folds).
+table2 = mean_table(runs + [TUNED_05, FINAL]).rename(columns=columns)
+
+# Table 3: MAE reduction from each change, with the success rule.
+table3 = pd.concat([gains, tuning_gains], ignore_index=True)[[
+    "change", "pooled_gain", "pooled_ci_low", "pooled_ci_high",
+    "positive_folds", "passes_success_rule",
+]].rename(columns={"pooled_gain": "MAE reduction (eV)",
+                   "pooled_ci_low": "95% CI low (eV)",
+                   "pooled_ci_high": "95% CI high (eV)",
+                   "positive_folds": "folds improved (of 5)"})
+
+# Table 4: our baseline and final model on both evaluation protocols.
+table4 = pd.DataFrame(
+    [{"model": f"{model_name}, {set_name}", "split": "random 80/20",
+      **{columns[key]: res[key] for key in ["mae", "rmse", "r2"]}}
+     for (model_name, set_name), res in random_results.items()]
+    + [{"model": f"{model_name}, {set_name}", "split": "5 grouped folds",
+        **{columns[key]: row[key] for key in ["mae", "rmse", "r2"]}}
+       for (model_name, set_name), (_, row) in zip(
+           [runs[0], FINAL], mean_table([runs[0], FINAL]).iterrows())]
+)
+
+for name, table in [("table2_grouped_folds", table2),
+                    ("table3_mae_reduction", table3),
+                    ("table4_baseline_vs_final", table4)]:
+    table.round(4).to_csv(TABLE_DIR / f"{name}.csv", index=False)
+    print(f"\n{name}.csv")
+    print(table.round(4).to_string(index=False))
+
 # Improved Model END

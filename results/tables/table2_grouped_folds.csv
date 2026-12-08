@@ -1,0 +1,10 @@
+model,feature_set,MAE (eV),RMSE (eV),R²,MAE zero-gap (eV),MAE nonzero-gap (eV)
+Random Forest,Composition only,0.3075,0.5245,0.8923,0.1399,0.4364
+Random Forest,Composition + density,0.3083,0.5238,0.8926,0.1416,0.4365
+Random Forest,Composition + density + chemistry,0.2768,0.4771,0.9109,0.1212,0.3965
+XGBoost,Composition + density,0.3035,0.5054,0.9,0.1354,0.4328
+XGBoost,Composition + density + chemistry,0.2818,0.4725,0.9126,0.1215,0.4052
+Two-stage XGBoost,Composition + density + chemistry,0.2657,0.4799,0.9098,0.1019,0.3917
+Two-stage XGBoost,Top-k features,0.2622,0.4756,0.9114,0.0986,0.3881
+"Tuned two-stage, threshold 0.5",Top-k features,0.245,0.4575,0.9181,0.0924,0.3625
+"Tuned two-stage, tuned threshold",Top-k features,0.24,0.459,0.9175,0.0637,0.3757

@@ -1,0 +1,6 @@
+model,split,MAE (eV),RMSE (eV),R²
+"Random Forest, Composition only",random 80/20,0.2663,0.4786,0.9103
+"Random Forest, Composition + density",random 80/20,0.263,0.4741,0.9119
+"Tuned two-stage, tuned threshold, Top-k features",random 80/20,0.2106,0.4334,0.9264
+"Random Forest, Composition only",5 grouped folds,0.3075,0.5245,0.8923
+"Tuned two-stage, tuned threshold, Top-k features",5 grouped folds,0.24,0.459,0.9175
