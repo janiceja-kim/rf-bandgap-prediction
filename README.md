@@ -1,4 +1,4 @@
-# MSE465: Band Gap Prediction from Composition, Structure and Chemistry
+# Band Gap Prediction from Composition, Structure and Chemistry
 
 Dante Tang, Janice Kim
 
