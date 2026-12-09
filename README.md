@@ -48,6 +48,18 @@
 - XGBoost was used because gradient-boosted trees are known to perform well on tabular data.
 - The two-stage model was added because 43.5% of materials have a gap of exactly 0 eV.
 
+### Overall flow
+
+```mermaid
+flowchart TD
+    A["Baseline: Random Forest, 145 composition features (MAE 0.3075 eV)"] --> B["1st iteration: add 3 density features (MAE 0.3083 eV)"]
+    B --> C["2nd iteration: add 99 chemistry features, switch to XGBoost"]
+    C --> D["Two-stage model: zero-gap classifier, then regressor"]
+    D --> E["Feature selection: keep top 80 features"]
+    E --> F["Nested tuning: XGBoost settings and zero-gap threshold"]
+    F --> G["Final model (MAE 0.2400 eV)"]
+```
+
 ## Evaluation
 
 - **5 grouped folds (main result):** 5-fold cross-validation grouped by chemical formula (`GroupKFold`).
