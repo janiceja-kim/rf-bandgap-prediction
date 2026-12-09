@@ -27,7 +27,7 @@ from sklearn.pipeline import make_pipeline
 
 
 # Our Model Extension START
-# Add density, volume per atom, and packing fraction to the course baseline.
+# Add density, volume per atom, and packing fraction to the baseline.
 # Compare feature sets on matched test rows and a formula-grouped split.
 
 # 1. Load the baseline data and saved test predictions

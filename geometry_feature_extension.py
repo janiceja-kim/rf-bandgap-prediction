@@ -1,5 +1,9 @@
 """Geometry-feature extension for PBE band-gap prediction.
 
+Not used in the final model or the report results. This was the team's
+initial direction, and it showed that the geometry features gave almost
+no improvement (report Section 1.3).
+
 Run replicate_benchmark.py, structural_extension.py, and grouped_folds.py
 first, from the repository root, with the same RF_BANDGAP_SMALL_RUN setting.
 This script adds coordination, bond-length variation, and symmetry features
@@ -57,7 +61,6 @@ SPLITS_DIR = Path("splits")
 PRED_DIR = DATA_DIR / "model_comparison_predictions"
 PRED_DIR.mkdir(parents=True, exist_ok=True)
 
-# UofT colour palette (same as the labs)
 BLUE = "#002A5C"
 GOLD = "#E8A400"
 GREEN = "#1a7a4a"

@@ -64,7 +64,6 @@ PRED_DIR.mkdir(parents=True, exist_ok=True)
 RANK_DIR = DATA_DIR / "feature_ranking"
 RANK_DIR.mkdir(parents=True, exist_ok=True)
 
-# UofT colour palette (same as the labs)
 BLUE = "#002A5C"
 GOLD = "#E8A400"
 GREEN = "#1a7a4a"

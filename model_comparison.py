@@ -46,7 +46,6 @@ SPLITS_DIR = Path("splits")
 PRED_DIR = DATA_DIR / "model_comparison_predictions"
 PRED_DIR.mkdir(parents=True, exist_ok=True)
 
-# UofT colour palette (same as the labs)
 BLUE = "#002A5C"
 GOLD = "#E8A400"
 GREEN = "#1a7a4a"
@@ -303,7 +302,7 @@ fig.savefig(RESULTS_DIR / "model_comparison_mae.png", dpi=200)
 plt.close(fig)
 
 
-# 9. Parity-plot dashboard on the first grouped fold (as in Lab07)
+# 9. Parity-plot dashboard on the first grouped fold
 split_name, _, test_idx = folds[0]
 best_set = list(feature_sets)[-1]
 fig, axes = plt.subplots(1, len(models), figsize=(4 * len(models), 4))

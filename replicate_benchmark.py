@@ -1,7 +1,7 @@
-"""Course Magpie + Random Forest band-gap baseline.
+"""Baseline: Random Forest on 145 composition features (approach of Ward et al.).
 
 Run from the repository root. Set RF_BANDGAP_SMALL_RUN=1 for a 2,000-row check.
-This follows the course labs: load data, build features, split, fit, evaluate.
+Steps: load data, build features, split, fit, evaluate.
 """
 
 from pathlib import Path
@@ -27,7 +27,7 @@ from sklearn.pipeline import make_pipeline
 
 
 # Baseline Implementation START
-# This adapts the course's composition-descriptor + Random Forest approach.
+# This follows the composition-descriptor + Random Forest approach of Ward et al.
 # It does not reproduce Ward et al.'s dataset, model, or cross-validation.
 # The 145 descriptors include 13 features beyond the 132-feature Magpie preset.
 
@@ -149,7 +149,6 @@ baseline_metrics = {
     "R2": float(r2_score(y_test, y_pred)),
 }
 print(pd.DataFrame([baseline_metrics], index=["Magpie baseline"]).round(3))
-print("Course reference: approximately 0.45 eV MAE")
 if not FULL_RUN:
     print("This is a 2,000-row code check, not a reportable benchmark result.")
 

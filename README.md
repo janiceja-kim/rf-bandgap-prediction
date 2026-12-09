@@ -117,7 +117,7 @@ pip install -r requirements.txt
 ```
 
 - If `pymatgen` fails to install, use conda instead:
-  `conda create -n mse465 python=3.11 && conda activate mse465 && pip install -r requirements.txt`
+  `conda create -n bandgap python=3.11 && conda activate bandgap && pip install -r requirements.txt`
 - Large files in `data/` are git-ignored. Share them through Google Drive.
 
 ## Limitations and future work
