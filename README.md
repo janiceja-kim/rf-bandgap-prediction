@@ -1,7 +1,5 @@
 # Band Gap Prediction from Composition, Structure and Chemistry
 
-Dante Tang, Janice Kim
-
 ## Overview
 
 - **Goal:** improve band gap predictions on `matbench_mp_gap` (106,113 Materials Project entries, PBE gaps) over a baseline replicated from the approach of [Ward et al. (2016)](https://www.nature.com/articles/npjcompumats201628).
