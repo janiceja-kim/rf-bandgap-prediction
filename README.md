@@ -17,8 +17,21 @@
 
 - The final model improved the MAE in all 5 grouped folds (reduction 0.0675 eV, 95% CI 0.0658–0.0692 eV).
 - R² on the grouped folds went from 0.892 to 0.918.
-- The chemistry features gave the largest single gain, so the baseline was limited mainly by its features rather than by the model.
-- Full tables are in `results/tables/` and figures are in `results/figures/`.
+- The chemistry features gave the largest single gain, while switching from Random Forest to XGBoost alone made little difference.
+- Full tables are in `results/tables/` and figures are in `results/figures/`:
+
+| File | In the report |
+|---|---|
+| `fig1_progress.png` | Figure 1 |
+| `fig2a_mae_reduction_per_change.png` | Figure 2a |
+| `fig2b_mae_reduction_tuning.png` | Figure 2b |
+| `fig5_feature_importance.png` | Figure 3 |
+| `fig3_mae_zero_vs_nonzero.png` | Figure 4 |
+| `fig4_feature_count.png` | Figure 5 |
+| `fig6_parity.png` | Figure 6 |
+| `table2_grouped_folds.csv` | Table A1 |
+| `table3_mae_reduction.csv` | Table A2 |
+| `table4_baseline_vs_final.csv` | Table A3 |
 
 ## Approach
 
@@ -106,7 +119,7 @@ python improved_bandgap_model.py   # 2nd iteration: final model, tables and figu
 | `grouped_folds.py` | Creates the 5 formula-grouped folds in `splits/` |
 | `evaluation_helpers.py` | Shared paired-bootstrap and same-formula metrics |
 | `improved_bandgap_model.py` | 2nd iteration: chemistry features, two-stage XGBoost, selection, tuning, report tables |
-| `notebooks/` | Executed notebook versions of the scripts |
+| `notebooks/` | Notebook versions of the scripts (the geometry and model comparison notebooks are not executed) |
 
 ## Setup
 
@@ -118,7 +131,7 @@ pip install -r requirements.txt
 
 - If `pymatgen` fails to install, use conda instead:
   `conda create -n bandgap python=3.11 && conda activate bandgap && pip install -r requirements.txt`
-- Large files in `data/` are git-ignored. Share them through Google Drive.
+- Large files in `data/` are not in the repo. The scripts rebuild them from the dataset.
 
 ## Limitations and future work
 

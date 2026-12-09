@@ -161,21 +161,12 @@ print(f"Chemistry features: {X_chem.shape[1]}")
 
 
 # 3. Baseline features and the full candidate pool
-# Assumption: geometry features from geometry_feature_extension.py join the
-# pool only if both of their caches exist.
+# Geometry features are not used (see geometry_feature_extension.py).
 BASE_SET = "Composition + density"
 POOL_SET = "Composition + density + chemistry"
 parts = [X_magpie.add_prefix("composition__"),
          X_density.add_prefix("density__"),
          X_chem.add_prefix("chemistry__")]
-geometry_paths = [DATA_DIR / "local.pkl", DATA_DIR / "symmetry.pkl"]
-if all(path.exists() for path in geometry_paths):
-    X_geometry = pd.concat([
-        pd.read_pickle(path).reset_index(drop=True) for path in geometry_paths
-    ], axis=1)
-    assert len(X_geometry) == len(meta) and X_geometry.shape[1] == 17
-    parts.append(X_geometry.add_prefix("geometry__"))
-    POOL_SET += " + geometry"
 feature_sets = {
     "Composition only": parts[0],
     BASE_SET: pd.concat(parts[:2], axis=1),
